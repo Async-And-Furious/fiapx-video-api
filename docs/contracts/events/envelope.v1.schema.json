@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Async-And-Furious/fiapx-video-api/blob/main/docs/contracts/events/envelope.v1.schema.json",
+  "title": "Envelope comum dos eventos da Fase 5",
+  "description": "Envelope de todos os eventos trocados entre video-api e video-worker pelo SQS (ADR-0003).",
+  "type": "object",
+  "required": [
+    "eventId",
+    "eventType",
+    "schemaVersion",
+    "videoId",
+    "userId",
+    "occurredAt",
+    "payload"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Identificador único desta instância do evento."
+    },
+    "eventType": {
+      "type": "string",
+      "enum": [
+        "VideoProcessamentoSolicitado",
+        "VideoProcessamentoIniciado",
+        "VideoProcessado",
+        "VideoFalhou"
+      ],
+      "description": "Nome do evento; o consumidor roteia por este campo."
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Versão do schema do payload deste eventType."
+    },
+    "videoId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Id do vídeo; chave de idempotência."
+    },
+    "userId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "sub do usuário no Cognito."
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Instante do evento no produtor, ISO-8601 UTC."
+    },
+    "payload": {
+      "type": "object",
+      "description": "Dados específicos do evento."
+    }
+  }
+}

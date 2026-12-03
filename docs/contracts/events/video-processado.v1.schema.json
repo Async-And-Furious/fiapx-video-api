@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Async-And-Furious/fiapx-video-api/blob/main/docs/contracts/events/video-processado.v1.schema.json",
+  "title": "VideoProcessado v1",
+  "description": "video-worker → video-api (fila fiapx-hml-video-results).",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.schema.json"
+    }
+  ],
+  "properties": {
+    "eventType": {
+      "const": "VideoProcessado"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "payload": {
+      "type": "object",
+      "required": [
+        "chaveZip",
+        "qtdFrames"
+      ],
+      "properties": {
+        "chaveZip": {
+          "type": "string",
+          "pattern": "^zips/[^/]+/[^/]+\\.zip$",
+          "description": "zips/<userId>/<videoId>.zip"
+        },
+        "qtdFrames": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Quantidade de imagens no zip."
+        }
+      }
+    }
+  }
+}

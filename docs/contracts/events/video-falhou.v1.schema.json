@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Async-And-Furious/fiapx-video-api/blob/main/docs/contracts/events/video-falhou.v1.schema.json",
+  "title": "VideoFalhou v1",
+  "description": "video-worker (processamento ou consumidor da DLQ) → video-api (fila fiapx-hml-video-results).",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.schema.json"
+    }
+  ],
+  "properties": {
+    "eventType": {
+      "const": "VideoFalhou"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "payload": {
+      "type": "object",
+      "required": [
+        "codigo",
+        "motivo"
+      ],
+      "properties": {
+        "codigo": {
+          "type": "string",
+          "enum": [
+            "VIDEO_INVALIDO",
+            "SEM_FRAMES",
+            "TEMPO_ESGOTADO",
+            "ARQUIVO_AUSENTE",
+            "TENTATIVAS_ESGOTADAS"
+          ]
+        },
+        "motivo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "Texto curto para o usuário, sem detalhe técnico."
+        }
+      }
+    }
+  }
+}
