@@ -127,8 +127,8 @@ Schema: [`video-falhou.v1.schema.json`](../contracts/events/video-falhou.v1.sche
 |---|---|---|
 | `VIDEO_INVALIDO` | ffprobe/ffmpeg não lê o arquivo, ou duração acima do máximo | "O arquivo enviado não é um vídeo válido." |
 | `SEM_FRAMES` | ffmpeg terminou sem gerar nenhuma imagem | "Não foi possível extrair imagens do vídeo." |
-| `TEMPO_ESGOTADO` | ffmpeg passou do timeout | "O processamento do vídeo excedeu o tempo limite." |
-| `ARQUIVO_AUSENTE` | `NoSuchKey` ou `AccessDenied` no vídeo | "O arquivo do vídeo não foi encontrado." |
+| `TEMPO_ESGOTADO` | ffmpeg passou do timeout pela 2ª vez (na 1ª, o job é tentado de novo) | "O processamento do vídeo excedeu o tempo limite." |
+| `ARQUIVO_AUSENTE` | `NoSuchKey` (404) no vídeo. `403` é tratado como passageiro (ADR-0003 §5) | "O arquivo do vídeo não foi encontrado." |
 | `TENTATIVAS_ESGOTADAS` | Consumidor da DLQ de jobs | "Não foi possível processar o vídeo após várias tentativas." |
 
 ```json

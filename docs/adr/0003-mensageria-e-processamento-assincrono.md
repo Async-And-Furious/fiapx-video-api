@@ -70,15 +70,15 @@ duplicata do próprio SQS). Por isso:
 
 | Parâmetro | Valor inicial | Justificativa |
 |---|---|---|
-| Visibility timeout da fila de jobs | **300 s** | Maior que o caso típico (vídeo de poucos minutos a 1 frame/s). Jobs mais longos são cobertos pela extensão abaixo. |
+| Visibility timeout da fila de jobs | **300 s** | Maior que o caso típico (vídeo de poucos minutos a 1 frame/s). Jobs mais longos são cobertos pela extensão abaixo. O worker também passa `VisibilityTimeout=300` no `ReceiveMessage`, para não depender do padrão da fila. |
 | Extensão da visibilidade durante o job | a cada **60 s**, renova para **300 s** (`ChangeMessageVisibility`) | Cobre o pior caso (vídeo de 15 min, limite da #23) sem deixar o timeout da fila alto: se o pod morrer, a mensagem volta em até 5 min, não em horas. |
 | Duração máxima do vídeo | **15 min** | Acima disso é erro permanente (`VIDEO_INVALIDO`), para não estourar o `ephemeral-storage` com milhares de PNGs. |
-| Timeout do ffmpeg | **10 min** | Estourou → `TEMPO_ESGOTADO` (erro permanente). |
+| Timeout do ffmpeg | **10 min** | Na 1ª tentativa é erro passageiro (o timeout pode vir de CPU limitada, com 2 jobs por pod); a partir da 2ª, `TEMPO_ESGOTADO` permanente. |
 | `maxReceiveCount` (redrive para a DLQ) | **5** | Pedido da #11 (≥ 5): SIGTERM, Spot e falhas passageiras contam como tentativa. |
 | Visibility timeout da fila de resultados | **60 s** | O processamento na API é um `UPDATE` e, no erro, um e-mail: segundos. |
 | Long polling | `WaitTimeSeconds=20` | Menos chamadas vazias e menor custo. |
 | Concorrência por pod do worker | **2 jobs** (`ThreadPoolExecutor(max_workers=2)`) | Alinhado a `requests.cpu=1000m` e `limits.cpu=2000m`: ~1 vCPU por ffmpeg. Em 2 × `t3.medium` cabem 2 ou 3 pods (#20, #25). |
-| Prazo de desligamento do pod (`terminationGracePeriodSeconds`) | **120 s** | O worker espera os jobs em andamento até ~100 s; o que não terminar volta à fila sozinho. |
+| Prazo de desligamento do pod (`terminationGracePeriodSeconds`) | **120 s** | O worker espera os jobs por até 90 s, contados do SIGTERM, e mais 10 s depois de cancelar; o que não terminar volta à fila na hora (visibilidade 0). |
 | Escala horizontal | HPA por CPU (decidido em 30/11, #20 e #25) | KEDA fora do escopo. |
 
 Os valores são **iniciais**: o teste de carga (#33) pode ajustá-los, e a
@@ -86,12 +86,16 @@ mudança deve ser registrada nesta ADR.
 
 ### 5. Retentativas e DLQ
 
-- **Erro passageiro** (S3 ou SQS fora, timeout de rede, falha inesperada): o
+- **Erro passageiro** (S3 ou SQS fora, timeout de rede, falha inesperada,
+  ffmpeg morto por sinal, `403` no vídeo, timeout do ffmpeg na 1ª tentativa): o
   worker **não apaga** a mensagem; ela volta à fila quando a visibilidade
   expira. Na 5ª recepção sem sucesso, o SQS a move para a DLQ.
 - **Erro permanente** (vídeo corrompido, formato não lido pelo ffmpeg, zero
-  frames, vídeo longo demais, objeto ausente): o worker publica `VideoFalhou`
-  **na hora** e apaga a mensagem. Tentar de novo não adianta.
+  frames, vídeo longo demais, objeto ausente com `404`): o worker publica
+  `VideoFalhou` **na hora** e apaga a mensagem. Tentar de novo não adianta.
+- O `403` no vídeo não é permanente: o `HeadObject` não distingue "sem
+  permissão" de credencial expirada ou policy aplicada errada, e tratá-lo como
+  permanente marcaria como `ERRO` todos os vídeos de uma falha passageira de IAM.
 - **Mensagem na DLQ de jobs:** um **consumidor da DLQ no próprio worker**
   (recomendação do épico #20, pendente de confirmação) publica `VideoFalhou`
   com `codigo=TENTATIVAS_ESGOTADAS` e apaga a mensagem. Sem isso, o vídeo
