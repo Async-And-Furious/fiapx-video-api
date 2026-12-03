@@ -12,13 +12,19 @@
 |---|---|---|---|---|
 | `VideoProcessamentoSolicitado` | `fiapx-hml-video-jobs` | `video-api` | `video-worker` | Upload confirmado (`POST /videos/{id}/confirmar`) |
 | `VideoProcessamentoIniciado` ¹ | `fiapx-hml-video-results` | `video-worker` | `video-api` | O worker aceitou o job (vaga no pool) |
-| `VideoProcessado` | `fiapx-hml-video-results` | `video-worker` | `video-api` | Zip gravado no S3 (ou já existia: replay idempotente) |
-| `VideoFalhou` | `fiapx-hml-video-results` | `video-worker` (processamento ou consumidor da DLQ) | `video-api` | Erro permanente, ou mensagem na DLQ de jobs |
+| `VideoProcessado` | `fiapx-hml-video-results` | `video-worker` (processamento ou consumidor da DLQ) | `video-api` | Zip gravado no S3, ou já existia (replay idempotente, inclusive pela DLQ) |
+| `VideoFalhou` | `fiapx-hml-video-results` | `video-worker` (processamento ou consumidor da DLQ) | `video-api` | Erro permanente, ou mensagem na DLQ de jobs sem zip no S3 |
 
 ¹ **Proposto, pendente de validação do grupo** (épicos #13 e #20). Permite o
 status `PROCESSANDO`. A publicação é *best effort*: se falhar, o worker loga e
 segue; o fluxo funciona sem ele, porque `CONCLUIDO` e `ERRO` são aceitos a
 partir de `NA_FILA`.
+
+**Regra para a `video-api` enquanto a pendência não é decidida:** aceitar
+`VideoProcessamentoIniciado` e apagar a mensagem (usando-o para `PROCESSANDO`,
+ou só descartando). Ele **não** cai na regra de `eventType` desconhecido abaixo.
+O worker o publica por padrão (`PUBLICAR_PROCESSAMENTO_INICIADO=true`); se o
+grupo recusar o evento, a flag é desligada no ConfigMap do worker.
 
 O consumidor **roteia pelo `eventType`**. `eventType` desconhecido ou
 `schemaVersion` não suportada: a mensagem não é apagada e acaba na DLQ da fila,
@@ -39,8 +45,9 @@ mensagem SQS. Schema: [`envelope.v1.schema.json`](../contracts/events/envelope.v
 | `occurredAt` | string (ISO-8601, UTC) | Instante em que o evento ocorreu no produtor. |
 | `payload` | object | Dados específicos do evento. |
 
-Atributos de mensagem SQS (`MessageAttributes`) repetem `eventType` e
-`schemaVersion` como `String`, para filtro e diagnóstico sem abrir o corpo. O
+Atributos de mensagem SQS (`MessageAttributes`) repetem, para filtro e
+diagnóstico sem abrir o corpo, `eventType` (`DataType: String`) e
+`schemaVersion` (`DataType: Number`). O
 corpo é a fonte da verdade.
 
 ## Payloads
@@ -127,7 +134,7 @@ Schema: [`video-falhou.v1.schema.json`](../contracts/events/video-falhou.v1.sche
 |---|---|---|
 | `VIDEO_INVALIDO` | ffprobe/ffmpeg não lê o arquivo, ou duração acima do máximo | "O arquivo enviado não é um vídeo válido." |
 | `SEM_FRAMES` | ffmpeg terminou sem gerar nenhuma imagem | "Não foi possível extrair imagens do vídeo." |
-| `TEMPO_ESGOTADO` | ffmpeg passou do timeout pela 2ª vez (na 1ª, o job é tentado de novo) | "O processamento do vídeo excedeu o tempo limite." |
+| `TEMPO_ESGOTADO` | ffmpeg passou do timeout a partir da 2ª tentativa (`ApproximateReceiveCount` ≥ 2); na 1ª, o job é tentado de novo | "O processamento do vídeo excedeu o tempo limite." |
 | `ARQUIVO_AUSENTE` | `NoSuchKey` (404) no vídeo. `403` é tratado como passageiro (ADR-0003 §5) | "O arquivo do vídeo não foi encontrado." |
 | `TENTATIVAS_ESGOTADAS` | Consumidor da DLQ de jobs | "Não foi possível processar o vídeo após várias tentativas." |
 

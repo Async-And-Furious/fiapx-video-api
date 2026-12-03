@@ -89,7 +89,8 @@ mudança deve ser registrada nesta ADR.
 - **Erro passageiro** (S3 ou SQS fora, timeout de rede, falha inesperada,
   ffmpeg morto por sinal, `403` no vídeo, timeout do ffmpeg na 1ª tentativa): o
   worker **não apaga** a mensagem; ela volta à fila quando a visibilidade
-  expira. Na 5ª recepção sem sucesso, o SQS a move para a DLQ.
+  expira. Depois de 5 recepções sem sucesso, o SQS move a mensagem para a DLQ
+  na tentativa da 6ª (ela não é entregue uma 6ª vez ao worker).
 - **Erro permanente** (vídeo corrompido, formato não lido pelo ffmpeg, zero
   frames, vídeo longo demais, objeto ausente com `404`): o worker publica
   `VideoFalhou` **na hora** e apaga a mensagem. Tentar de novo não adianta.
@@ -97,9 +98,15 @@ mudança deve ser registrada nesta ADR.
   permissão" de credencial expirada ou policy aplicada errada, e tratá-lo como
   permanente marcaria como `ERRO` todos os vídeos de uma falha passageira de IAM.
 - **Mensagem na DLQ de jobs:** um **consumidor da DLQ no próprio worker**
-  (recomendação do épico #20, pendente de confirmação) publica `VideoFalhou`
-  com `codigo=TENTATIVAS_ESGOTADAS` e apaga a mensagem. Sem isso, o vídeo
-  ficaria preso em `NA_FILA` ou `PROCESSANDO` e o usuário nunca seria avisado.
+  (recomendação do épico #20, pendente de confirmação) apaga a mensagem depois
+  de publicar:
+  - `VideoProcessado`, se o zip do vídeo já existe no S3 (o job terminou, mas a
+    mensagem não chegou a ser apagada);
+  - senão, `VideoFalhou` com `codigo=TENTATIVAS_ESGOTADAS`.
+
+  Sem isso, o vídeo ficaria preso em `NA_FILA` ou `PROCESSANDO` e o usuário
+  nunca seria avisado. Se o próprio tratamento falhar, a mensagem volta à DLQ
+  com espera crescente (60 s, 120 s, ... até 12 h).
 - **Mensagem na DLQ de resultados:** a API não conseguiu aplicar o resultado em
   5 tentativas (banco fora por muito tempo, por exemplo). Fica para alarme e
   reprocessamento manual (redrive do console), escopo do épico de
@@ -121,6 +128,11 @@ Ao consumir `VideoFalhou`, a `video-api`:
 - Antes de processar, o worker consulta `zips/<userId>/<videoId>.zip` no S3
   (`HeadObject`). Se existe, **não reprocessa**: lê a quantidade de frames da
   metadata `x-amz-meta-frames` e só republica `VideoProcessado`.
+- **Permissões que isso exige da role do worker (#12):** `s3:GetObject` também em
+  `zips/*` (o `HeadObject` é autorizado pelo `s3:GetObject`; sem ele, toda
+  consulta dá `403`, o job é tratado como erro passageiro e acaba na DLQ), além
+  de `s3:ListBucket` no bucket. Sem o `ListBucket`, objeto ausente também volta
+  como `403`, e o worker não consegue distinguir "zip ainda não existe" (`404`).
 - Se a mesma mensagem chegar duas vezes **ao mesmo tempo** (dois pods), os dois
   podem processar; o resultado é o mesmo zip, sobrescrito com conteúdo
   equivalente, e dois `VideoProcessado` iguais. Custo: CPU duplicada, raro.
@@ -128,6 +140,11 @@ Ao consumir `VideoFalhou`, a `video-api`:
 
 **Na API** (chave: `videoId` + estado):
 
+- `POST /videos/{id}/confirmar` só publica `VideoProcessamentoSolicitado` se o
+  vídeo está em `AGUARDANDO_UPLOAD`. Nos outros estados, responde sem publicar
+  (`409` em `ERRO` ou `CONCLUIDO`; `202` idempotente em `NA_FILA` ou
+  `PROCESSANDO`). Sem essa checagem, confirmações repetidas virariam vários jobs,
+  e um usuário conseguiria ocupar os workers.
 - Toda transição é `UPDATE ... WHERE id = :id AND status IN (...)` (#4).
   `CONCLUIDO` e `ERRO` são finais: um segundo `VideoProcessado` ou um
   `VideoFalhou` atrasado não muda nada e a mensagem é apagada normalmente.
@@ -137,9 +154,11 @@ Ao consumir `VideoFalhou`, a `video-api`:
 
 - O worker busca no SQS **no máximo o número de vagas livres** no pool (até
   10, o limite do `ReceiveMessage`). Nunca uma thread por mensagem.
-- No **SIGTERM**: para de buscar, espera os jobs em andamento até o limite,
-  encerra o ffmpeg dos que não terminaram e **não apaga** essas mensagens:
-  elas voltam à fila quando a visibilidade expira.
+- No **SIGTERM**: para de buscar, espera os jobs em andamento por até 90 s
+  (contados do sinal), encerra o ffmpeg dos que não terminaram e **não apaga**
+  essas mensagens: devolve cada uma à fila **na hora** (`ChangeMessageVisibility`
+  com 0). Se a devolução falhar, ela volta quando a visibilidade expirar (até
+  300 s).
 - Escala em dois níveis: N jobs por pod (concorrência) × N pods (HPA).
 
 ### 9. Contratos
@@ -149,6 +168,9 @@ Ao consumir `VideoFalhou`, a `video-api`:
   pelo [catálogo de eventos](../architecture/event-catalog.md).
 - Mudança incompatível de payload incrementa `schemaVersion`; o consumidor
   rejeita para a DLQ uma versão que não conhece.
+- Exceção: a `video-api` **aceita e apaga** `VideoProcessamentoIniciado` mesmo
+  que não o use, enquanto a pendência do épico #20 não for decidida. Assim, o
+  worker pode publicá-lo sem encher a DLQ de resultados.
 - **Nenhuma chamada REST entre `video-api` e `video-worker`.** O worker não
   acessa o banco da API (#2).
 

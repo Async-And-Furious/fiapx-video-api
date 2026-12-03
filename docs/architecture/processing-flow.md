@@ -28,6 +28,8 @@ Definida na #4; repetida aqui para leitura do fluxo.
 stateDiagram-v2
     [*] --> AGUARDANDO_UPLOAD: POST /videos
     AGUARDANDO_UPLOAD --> NA_FILA: POST /videos/{id}/confirmar
+    AGUARDANDO_UPLOAD --> PROCESSANDO: VideoProcessamentoIniciado
+    AGUARDANDO_UPLOAD --> CONCLUIDO: VideoProcessado
     NA_FILA --> PROCESSANDO: VideoProcessamentoIniciado
     NA_FILA --> CONCLUIDO: VideoProcessado
     PROCESSANDO --> CONCLUIDO: VideoProcessado
@@ -38,8 +40,9 @@ stateDiagram-v2
     ERRO --> [*]
 ```
 
-`CONCLUIDO` e `ERRO` são aceitos a partir de qualquer estado não final, porque
-os eventos podem chegar fora de ordem (fila Standard) ou o
+`CONCLUIDO` e `ERRO` são aceitos a partir de qualquer estado não final, inclusive
+`AGUARDANDO_UPLOAD` (quando o `UPDATE` para `NA_FILA` falhou depois de a mensagem
+ter sido publicada), porque os eventos podem chegar fora de ordem (fila Standard) ou o
 `VideoProcessamentoIniciado` pode não chegar (publicação *best effort*).
 
 ## Caminho feliz
@@ -67,6 +70,7 @@ sequenceDiagram
 
     U->>GW: POST /api/v1/videos/{id}/confirmar
     GW->>API: requisição autenticada
+    API->>DB: SELECT status (só segue se AGUARDANDO_UPLOAD; senão 409 ou 202 sem publicar)
     API->>S3: HeadObject(chave do vídeo)
     API->>J: SendMessage VideoProcessamentoSolicitado
     API->>DB: UPDATE status=NA_FILA WHERE status='AGUARDANDO_UPLOAD'
@@ -112,10 +116,14 @@ sequenceDiagram
 
 Notas:
 
+- A confirmação só publica se o vídeo está em `AGUARDANDO_UPLOAD`. Confirmar de
+  novo um vídeo em `NA_FILA`/`PROCESSANDO` responde `202` sem publicar; em
+  `CONCLUIDO`/`ERRO`, `409`. Assim, chamadas repetidas não viram vários jobs.
 - A API publica **antes** do `UPDATE`. Se o `UPDATE` falhar depois do envio,
   o vídeo fica em `AGUARDANDO_UPLOAD` até o `VideoProcessado` chegar, que é
-  aceito a partir de qualquer estado não final. Uma confirmação repetida gera
-  uma segunda mensagem, absorvida pela idempotência do worker.
+  aceito a partir de qualquer estado não final. Só nessa janela (duas
+  confirmações quase simultâneas) pode haver uma segunda mensagem, absorvida
+  pela idempotência do worker.
 - O worker só apaga a mensagem de `jobs` **depois** de publicar em `results`.
   Se cair entre os dois, a mensagem volta e o replay idempotente republica o
   mesmo `VideoProcessado`.
@@ -139,9 +147,10 @@ sequenceDiagram
 
     J-->>W: VideoProcessamentoSolicitado
     W->>S3: GetObject do vídeo
-    W->>W: ffprobe / ffmpeg falha (corrompido, 0 frames, > 15 min)
+    W->>W: falha permanente (corrompido, > 15 min, 0 frames, 404, timeout na 2ª tentativa)
     Note over W: classificar_erro() → permanente<br/>stderr do ffmpeg só no log
-    W->>R: VideoFalhou {codigo: VIDEO_INVALIDO, motivo}
+    W->>R: VideoFalhou {codigo, motivo}
+    Note over W,R: codigo ∈ VIDEO_INVALIDO, SEM_FRAMES,<br/>ARQUIVO_AUSENTE, TEMPO_ESGOTADO (tabela do catálogo)
     W->>J: DeleteMessage (sem retentativa)
 
     R-->>API: VideoFalhou
@@ -175,11 +184,17 @@ sequenceDiagram
         Note over W: classificar_erro() → passageiro<br/>NÃO apaga a mensagem
         Note over J: visibilidade expira → mensagem volta
     end
-    J->>DLQ: redrive (6ª recepção)
+    J->>DLQ: redrive (na tentativa da 6ª recepção; não é entregue ao worker)
 
     DLQ-->>WD: VideoProcessamentoSolicitado
-    WD->>R: VideoFalhou {codigo: TENTATIVAS_ESGOTADAS, motivo}
+    WD->>S3: HeadObject(zips/<userId>/<videoId>.zip)
+    alt zip já existe (job terminou, mas a mensagem não foi apagada)
+        WD->>R: VideoProcessado {chaveZip, qtdFrames}
+    else zip não existe
+        WD->>R: VideoFalhou {codigo: TENTATIVAS_ESGOTADAS, motivo}
+    end
     WD->>DLQ: DeleteMessage
+    Note over WD,DLQ: Se publicar falhar, a mensagem volta à DLQ<br/>com espera crescente (60 s, 120 s, ... 12 h)
 
     R-->>API: VideoFalhou
     API->>API: ERRO + e-mail (mesmos passos do erro permanente)
@@ -209,9 +224,9 @@ sequenceDiagram
 
     K->>W1: SIGTERM (scale-in, Spot, deploy)
     W1->>W1: para de buscar mensagens
-    W1->>W1: espera os jobs até o limite; encerra o ffmpeg dos que não terminaram
-    Note over W1,J: Mensagens não terminadas NÃO são apagadas
-    J-->>W2: mesmas mensagens após a visibilidade expirar (≤ 300 s)
+    W1->>W1: espera os jobs até 90 s (contados do sinal); encerra o ffmpeg dos que não terminaram
+    W1->>J: ChangeMessageVisibility(0) nas mensagens não terminadas (NÃO apaga)
+    J-->>W2: mesmas mensagens, na hora (ou em ≤ 300 s, se a devolução falhar)
     W2->>W2: processa (idempotente pelo videoId)
 ```
 
@@ -223,7 +238,7 @@ sequenceDiagram
 | Duplicata simultânea (dois pods) | Os dois processam; o zip é sobrescrito com conteúdo equivalente | Primeiro `VideoProcessado` conclui; o segundo não muda nada |
 | `VideoFalhou` depois de `CONCLUIDO` | — | Ignorado (estado final), sem e-mail |
 | `VideoFalhou` repetido | — | `ERRO` já gravado; e-mail não reenviado (`notificado_em` preenchido) |
-| `VideoProcessamentoIniciado` depois de `CONCLUIDO` | — | Ignorado (`WHERE status = 'NA_FILA'`) |
+| `VideoProcessamentoIniciado` depois de `CONCLUIDO` | — | Ignorado (`WHERE status IN ('AGUARDANDO_UPLOAD', 'NA_FILA')`) |
 
 ## Requisitos da p.3 no fluxo
 
