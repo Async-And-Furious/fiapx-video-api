@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Async-And-Furious/fiapx-video-api/blob/main/docs/contracts/events/video-processamento-solicitado.v1.schema.json",
+  "title": "VideoProcessamentoSolicitado v1",
+  "description": "video-api → video-worker (fila fiapx-hml-video-jobs).",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.schema.json"
+    }
+  ],
+  "properties": {
+    "eventType": {
+      "const": "VideoProcessamentoSolicitado"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "payload": {
+      "type": "object",
+      "required": [
+        "chaveVideo"
+      ],
+      "properties": {
+        "chaveVideo": {
+          "type": "string",
+          "pattern": "^videos/[^/]+/[^/]+/.+$",
+          "description": "Chave do vídeo no S3: videos/<userId>/<videoId>/<arquivo>."
+        }
+      }
+    }
+  }
+}
