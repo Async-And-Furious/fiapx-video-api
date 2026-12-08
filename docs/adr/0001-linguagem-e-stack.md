@@ -55,7 +55,7 @@ passa por esta ADR.
 | Observabilidade | agente `newrelic` | 14.x | Instrumenta FastAPI, boto3 e psycopg sem código (#6, #27) |
 
 Esteira de CI (SonarCloud, Trivy, OWASP ZAP, contrato OpenAPI), Dockerfile e
-deploy: ADR-0006 (#6, ainda não escrita).
+deploy: [ADR-0006](./0006-infraestrutura-e-ci-cd.md) (#6).
 
 ### Por que 3.14 e não 3.15
 
