@@ -75,7 +75,9 @@ Regras:
 
 - **`domain` não importa nada** de framework, banco, AWS ou de outra camada do
   serviço: só a biblioteca padrão.
-- **`application` importa só `domain`.** As portas são `Protocol` do módulo
+- **`application` importa só `domain` e a biblioteca padrão.** Módulos como
+  `tempfile` e `zipfile` podem ser usados direto no caso de uso; framework,
+  banco e AWS ficam atrás de uma porta. As portas são `Protocol` do módulo
   `typing`, declaradas em `application`, com o nome do que o caso de uso
   precisa (ex.: `RepositorioDeVideos`, `ArmazenamentoDeArquivos`), não da
   tecnologia.
