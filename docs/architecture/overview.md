@@ -6,7 +6,9 @@
 > [ADR-0002](../adr/0002-divisao-em-servicos.md), mensageria na
 > [ADR-0003](../adr/0003-mensageria-e-processamento-assincrono.md). O fluxo
 > passo a passo, do upload ao zip ou ao e-mail de erro, está em
-> [processing-flow.md](./processing-flow.md).
+> [processing-flow.md](./processing-flow.md). Infra e CI/CD na
+> [ADR-0006](../adr/0006-infraestrutura-e-ci-cd.md), observabilidade na
+> [ADR-0007](../adr/0007-observabilidade.md).
 
 ## 1. Contexto
 
@@ -100,4 +102,5 @@ Regras que o diagrama mostra:
   o worker fala com ela por evento (ADR-0002).
 - **Nenhuma chamada REST entre os serviços:** só as duas filas.
 
-Topologia de rede, nós do EKS e pipelines: ADR-0006 (#6).
+Topologia de rede e de implantação: [infrastructure.md](./infrastructure.md).
+Infraestrutura, state e pipelines: [ADR-0006](../adr/0006-infraestrutura-e-ci-cd.md).
