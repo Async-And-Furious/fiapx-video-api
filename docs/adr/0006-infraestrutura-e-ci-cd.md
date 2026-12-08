@@ -26,7 +26,8 @@ em outro state. Na Fase 5 nada disso é necessário.
 | `fiapx-infra` | Terraform (`base` e `runtime`), bootstrap do state e workflows `up`/`down` |
 
 Cada serviço aplica os próprios manifests ([ADR-0002](./0002-divisao-em-servicos.md), §5).
-O `fiapx-infra` entrega o cluster, o namespace `fiapx`, o ECR, as filas e as roles.
+O `fiapx-infra` entrega o cluster, um namespace por serviço (`video-api` e
+`video-worker`), o ECR, as filas e as roles.
 
 ### 2. Dois states num bucket próprio
 
@@ -45,8 +46,9 @@ O `fiapx-infra` entrega o cluster, o namespace `fiapx`, o ECR, as filas e as rol
 
 O SCP da conta nega `iam:*Provider*`, então não há provedor OIDC do cluster nem
 IRSA. Cada aplicação tem uma role e uma `aws_eks_pod_identity_association`
-(addon `eks-pod-identity-agent`, `enable_irsa = false`). As roles ficam no
-`runtime`, como acordado na #12.
+para a ServiceAccount do seu namespace (`video-api/video-api` e
+`video-worker/video-worker`), com o addon `eks-pod-identity-agent` e
+`enable_irsa = false`. As roles ficam no `runtime`, como acordado na #12.
 
 ### 4. Ambiente, cluster e rede
 
@@ -73,7 +75,7 @@ e o API Gateway de `repo-auth-serverless/infra/hml/main.tf`.
 | `repo-k8s-infra/modules/ecr/` | `base/modules/ecr/` | Repos `fiapx-hml-video-api` e `fiapx-hml-video-worker` |
 | `repo-k8s-infra/modules/alb/` | `runtime/modules/alb/` | Um target group (a API) |
 | `repo-k8s-infra/main.tf`: helm do LB Controller, `metrics-server`, `nri-bundle` | `runtime/` | Cluster `fiapx-hml`; sem os `newrelic_*` da Fase 4 ([ADR-0007](./0007-observabilidade.md)) |
-| `repo-k8s-infra/main.tf`: namespaces | `runtime/` | Só o `fiapx` |
+| `repo-k8s-infra/main.tf`: namespaces | `runtime/` | `video-api` e `video-worker`, um por serviço |
 | `repo-k8s-infra/versions.tf` e `.terraform.lock.hcl` | `base/` e `runtime/` | Sem mudança |
 | `repo-k8s-infra/.github/workflows/` (`ci`, `up`, `down`, `trivy`) | `.github/workflows/` | Sem Academy; `down` só do `runtime` |
 | `repo-k8s-infra/.github/scripts/bootstrap-backend.sh` | `scripts/` | Bucket e chaves novos |
