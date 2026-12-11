@@ -19,14 +19,17 @@ usam a New Relic, e o grupo decidiu reaproveitar a conta (Epic 1, 5.4).
   processo sobe com `newrelic-admin run-program`, e a chave de licença vem de um
   Secret do Kubernetes.
 - Aplicações `fiapx-video-api-hml` e `fiapx-video-worker-hml`.
-- `nri-bundle` no cluster `fiapx-hml`, para os nós, os pods e o envio dos logs.
+- `nri-bundle` no cluster `fiapx-hml`, para os nós e os pods, com
+  `newrelic-logging` desligado: os logs das aplicações vão pelo agente (logs in
+  context), e o fluent-bit os duplicaria (#9, #27).
   Os nomes próprios separam os dados dos da Fase 4.
 
 ### 2. Logs
 
-- JSON no stdout, com `timestamp`, `level`, `message`, `service` e `component`
-  e, quando houver, `videoId`, `userId` e `eventType`.
-- O `videoId` acompanha todas as linhas de um job nos dois serviços. É assim que
+- JSON no stdout, com `timestamp`, `level`, `logger`, `message` e `service`
+  e, quando houver, `video_id`, `user_id` e `event_id`, em snake_case, como os
+  atributos de log do Python (#27).
+- O `video_id` acompanha todas as linhas de um job nos dois serviços. É assim que
   se segue um vídeo, já que não há trace distribuído pela fila.
 - Nunca logar token, segredo, URL pré-assinada nem corpo de e-mail. O `stderr` do
   ffmpeg vai para o log, nunca para o `motivo` do `VideoFalhou`.
@@ -50,11 +53,12 @@ Os limiares são iniciais; o teste de carga (#33) os valida.
 1. **Métricas de fila.** A apresentação (#26) sugere usar só os eventos da
    aplicação, sem integração com a AWS. Recomendada: CloudWatch para as filas e
    as DLQs, que dá a medida exata sem código, com alarme por SNS para o e-mail do grupo.
-2. **Nome do campo de log.** Recomendada: `videoId`, igual ao envelope dos eventos.
+2. ~~**Nome do campo de log.**~~ Decidido em 11/12/2026: snake_case (`video_id`),
+   como na #27 e no `video-worker`. O envelope dos eventos continua em camelCase.
 
 ## Consequências
 
-- Um agente por serviço cobre HTTP, boto3 e banco, e o `videoId` substitui o trace
+- Um agente por serviço cobre HTTP, boto3 e banco, e o `video_id` substitui o trace
   distribuído.
 - As métricas de fila dependem do CloudWatch, e não só da New Relic.
 - Sem a chave de licença o pod sobe, mas não reporta. O `rollout status` não pega
