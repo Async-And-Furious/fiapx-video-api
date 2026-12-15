@@ -1,0 +1,43 @@
+# Migrações do banco, antes do rollout. Job e não init container, que rodaria em cada réplica.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: video-api-migracao
+  namespace: video-api
+  labels:
+    app: video-api-migracao
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 240
+  template:
+    metadata:
+      labels:
+        app: video-api-migracao
+    spec:
+      serviceAccountName: video-api
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migracao
+          image: "${IMAGEM}"
+          command: ["alembic", "upgrade", "head"]
+          envFrom:
+            - configMapRef:
+                name: video-api-config
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

@@ -1,0 +1,17 @@
+# Valores em maiúsculas entre chaves são preenchidos pelo workflow de deploy (envsubst).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: video-api-config
+  namespace: video-api
+  labels:
+    app: video-api
+data:
+  AWS_REGION: "${AWS_REGION}"
+  DB_SECRET_ID: "${DB_SECRET_ID}"
+  COGNITO_USER_POOL_ID: "${COGNITO_USER_POOL_ID}"
+  COGNITO_CLIENT_ID: "${COGNITO_CLIENT_ID}"
+  NEW_RELIC_APP_NAME: "fiapx-video-api-hml"
+  NEW_RELIC_LOG: "stdout"
+  NEW_RELIC_DISTRIBUTED_TRACING_ENABLED: "true"
+  NEW_RELIC_APPLICATION_LOGGING_FORWARDING_ENABLED: "true"

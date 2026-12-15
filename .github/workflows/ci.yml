@@ -1,0 +1,193 @@
+name: CI
+
+# Esteira de todo PR (fiapx-video-api#6 e #14): tests (ruff, mypy, contrato OpenAPI,
+# pytest com 80% de cobertura), sonar e imagem (build, Trivy e OWASP ZAP).
+# Nenhuma credencial AWS: a AWS é simulada com moto.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-descartavel
+          POSTGRES_DB: fiapx
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://postgres:ci-descartavel@127.0.0.1:5432/fiapx
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Instalar dependências (uv.lock congelado)
+        run: uv sync --frozen
+
+      - name: Lint (ruff check)
+        run: uv run ruff check --output-format=github .
+
+      - name: Formatação (ruff format)
+        run: uv run ruff format --check .
+
+      - name: Tipos (mypy)
+        run: uv run mypy
+
+      - name: Contrato OpenAPI em dia
+        run: |
+          uv run python scripts/exportar_openapi.py
+          git diff --exit-code docs/openapi.json || {
+            echo '::error::docs/openapi.json desatualizado: rode scripts/exportar_openapi.py e faça o commit.'
+            exit 1
+          }
+
+      - name: Testes com gate de cobertura (80%)
+        run: uv run pytest --cov --cov-report=term --cov-report=xml
+
+      - name: Script SQL das migrações (entregável da p.4)
+        run: uv run alembic upgrade head --sql > schema.sql
+
+      - name: Publicar cobertura e script SQL
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: relatorios
+          path: |
+            coverage.xml
+            schema.sql
+          retention-days: 7
+
+  sonar:
+    name: sonar
+    needs: tests
+    # Fork não recebe o SONAR_TOKEN.
+    if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Conferir o SONAR_TOKEN
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [[ -z "$SONAR_TOKEN" ]]; then
+            echo '::error::Secret SONAR_TOKEN ausente: criar o projeto Async-And-Furious_fiapx-video-api no SonarCloud e o secret no repositório.'
+            exit 1
+          fi
+
+      - name: Baixar a cobertura gerada pelo job tests
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: relatorios
+
+      - name: Análise SonarCloud (Quality Gate bloqueante)
+        uses: SonarSource/sonarqube-scan-action@4d1dc0c91ee400dcf8a6dddf2f705ac36542e304 # v8.4.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: https://sonarcloud.io
+        with:
+          args: -Dsonar.qualitygate.wait=true
+
+  imagem:
+    name: imagem
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-descartavel
+          POSTGRES_DB: fiapx
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      IMAGE_REF: local/fiapx-video-api:${{ github.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Build da imagem
+        run: docker build --pull --tag "$IMAGE_REF" .
+
+      - name: Roda como usuário não-root
+        run: |
+          uid=$(docker run --rm --entrypoint id "$IMAGE_REF" -u)
+          echo "uid=$uid"
+          [[ "$uid" != '0' ]] || { echo 'A imagem roda como root.' >&2; exit 1; }
+
+      - name: Trivy (HIGH e CRITICAL com correção disponível reprovam)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.IMAGE_REF }}
+          scanners: vuln
+          vuln-type: os,library
+          ignore-unfixed: true
+          severity: HIGH,CRITICAL
+          trivyignores: .trivyignore
+          format: table
+          exit-code: '1'
+
+      - name: Migrar e subir a API pela imagem
+        run: |
+          set -euo pipefail
+          banco='postgresql+psycopg://postgres:ci-descartavel@127.0.0.1:5432/fiapx'
+          docker run --rm --network host --read-only --env DATABASE_URL="$banco" "$IMAGE_REF" alembic upgrade head
+          docker run --detach --name api --network host --read-only --tmpfs /tmp \
+            --env DATABASE_URL="$banco" \
+            --env COGNITO_USER_POOL_ID=us-east-2_ci --env COGNITO_CLIENT_ID=ci \
+            "$IMAGE_REF"
+          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors \
+            http://localhost:8000/health/ready
+
+      - name: OWASP ZAP (alerta de risco alto reprova)
+        run: |
+          set -euo pipefail
+          mkdir -p zap && chmod 777 zap
+          docker run --rm --network host --volume "$PWD/zap:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
+            zap-api-scan.py -t http://localhost:8000/openapi.json -f openapi \
+            -J relatorio.json -r relatorio.html -I
+          altos=$(jq '[.site[]?.alerts[]? | select(.riskcode == "3")] | length' zap/relatorio.json)
+          echo "Alertas de risco alto: $altos"
+          [[ "$altos" == '0' ]]
+
+      - name: SIGTERM encerra limpo
+        run: |
+          set -euo pipefail
+          docker stop --time 30 api >/dev/null
+          codigo=$(docker inspect api --format '{{.State.ExitCode}}')
+          echo "código de saída: $codigo"
+          [[ "$codigo" == '0' ]]
+
+      - name: Logs da API
+        if: failure()
+        run: docker logs api || true
+
+      - name: Relatório do ZAP
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: zap
+          path: zap/
+          if-no-files-found: ignore
+          retention-days: 7
