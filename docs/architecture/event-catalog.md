@@ -23,8 +23,9 @@ partir de `NA_FILA`.
 **Regra para a `video-api` enquanto a pendência não é decidida:** aceitar
 `VideoProcessamentoIniciado` e apagar a mensagem (usando-o para `PROCESSANDO`,
 ou só descartando). Ele **não** cai na regra de `eventType` desconhecido abaixo.
-O worker o publica por padrão (`PUBLICAR_PROCESSAMENTO_INICIADO=true`); se o
-grupo recusar o evento, a flag é desligada no ConfigMap do worker.
+O worker **não** o publica por padrão (`PUBLICAR_PROCESSAMENTO_INICIADO=false`):
+a flag só é ligada no ConfigMap do worker se o grupo aceitar o evento e a
+`video-api` (#18) passar a tratá-lo.
 
 O consumidor **roteia pelo `eventType`**. `eventType` desconhecido ou
 `schemaVersion` não suportada: a mensagem não é apagada e acaba na DLQ da fila,
