@@ -38,21 +38,28 @@ usam a New Relic, e o grupo decidiu reaproveitar a conta (Epic 1, 5.4).
 
 | Métrica | Fonte | Alerta inicial |
 |---|---|---|
-| Mensagens nas DLQs | CloudWatch `AWS/SQS` | ≥ 1 por 5 min |
-| Idade da mensagem mais antiga na fila de jobs | CloudWatch `AWS/SQS` | > 15 min |
-| Profundidade das filas | CloudWatch `AWS/SQS` | — |
-| Tempo de processamento (`duracaoMs`) | Métrica customizada no worker | — |
+| Mensagens nas DLQs | CloudWatch `AWS/SQS`, lido pela integração AWS da New Relic (`QueueSample`) | ≥ 1 por 5 min |
+| Idade da mensagem mais antiga na fila de jobs | Idem | > 15 min |
+| Profundidade das filas | Idem | — |
+| Tempo de processamento (`duracao_ms`) | Evento `VideoProcessadoMetric` do worker | — |
+| Vídeos por status | Evento `VideoStatusMudou` da API | — |
 | `VideoFalhou` por `codigo` e exceções | New Relic | > 5 em 10 min |
 | Pods do worker disponíveis | `nri-bundle` | 0 por 5 min |
 | CPU e espaço do RDS | CloudWatch (alarmes da Fase 4) | Os da Fase 4 |
 
-Os limiares são iniciais; o teste de carga (#33) os valida.
+Os limiares são iniciais; o teste de carga (#33) os valida. Os alertas ficam todos
+na New Relic (#29).
+
+A integração AWS usa API polling (a cada 5 min), com uma role do `fiapx-infra/base`
+que a New Relic assume (External ID = id da conta New Relic). O vínculo da conta é
+feito uma vez, à mão, na New Relic.
 
 ## Pendências (decisão do grupo)
 
-1. **Métricas de fila.** A apresentação (#26) sugere usar só os eventos da
-   aplicação, sem integração com a AWS. Recomendada: CloudWatch para as filas e
-   as DLQs, que dá a medida exata sem código, com alarme por SNS para o e-mail do grupo.
+1. ~~**Métricas de fila.**~~ Decidido em 18/12/2026: integração AWS da New Relic
+   (#28). Ela dá a medida exata das filas e DLQs sem código, e os alertas ficam num
+   lugar só. Ficaram de fora: só os eventos da aplicação (sem a profundidade da DLQ),
+   e o alarme por SNS no CloudWatch (um segundo lugar de alertas).
 2. ~~**Nome do campo de log.**~~ Decidido em 11/12/2026: snake_case (`video_id`),
    como na #27 e no `video-worker`. O envelope dos eventos continua em camelCase.
 
@@ -60,7 +67,8 @@ Os limiares são iniciais; o teste de carga (#33) os valida.
 
 - Um agente por serviço cobre HTTP, boto3 e banco, e o `video_id` substitui o trace
   distribuído.
-- As métricas de fila dependem do CloudWatch, e não só da New Relic.
+- As métricas de fila chegam com até ~10 min de atraso (polling de 5 min sobre o
+  CloudWatch), o que basta para os alertas de DLQ e de fila parada.
 - Sem a chave de licença o pod sobe, mas não reporta. O `rollout status` não pega
   esse caso: é preciso conferir os dados na New Relic depois do deploy.
 

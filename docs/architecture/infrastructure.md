@@ -23,7 +23,7 @@ flowchart TB
             qRes[["SQS resultados + DLQ"]]
             ses["SES"]
             ecr["ECR"]
-            cw["CloudWatch + SNS"]
+            cw["CloudWatch"]
         end
 
         subgraph VPC["VPC 10.0.0.0/16, 2 AZs"]
@@ -64,7 +64,7 @@ flowchart TB
 
 | State | Recursos | Depois do `down` |
 |---|---|---|
-| `base` | ECR, S3, SQS e DLQs, Cognito, SES, alarmes das filas e SNS | Continuam, com usuários, zips, imagens e mensagens (14 dias) |
+| `base` | ECR, S3, SQS e DLQs, Cognito, SES e a role da integração AWS da New Relic | Continuam, com usuários, zips, imagens e mensagens (14 dias) |
 | `runtime` | VPC, NAT, EKS e Helm, ALB, API Gateway, RDS, segredo do banco, roles do Pod Identity | Destruídos. O banco volta vazio |
 | Nenhum (bootstrap) | Bucket `fiapx-tfstate-<conta>` | Continua |
 
