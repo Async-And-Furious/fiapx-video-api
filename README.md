@@ -89,12 +89,37 @@ uv run alembic upgrade head --sql > schema.sql   # gera o SQL (entregável da p.
 uv run alembic revision -m "descrição"           # nova migração
 ```
 
+## Teste ponta a ponta (HML)
+
+Os cenários de [`processar_video.feature`](tests/e2e/features/processar_video.feature)
+cobrem o caminho feliz e o de erro (#34). Só rodam com `-m e2e`; o `pytest` normal os
+ignora. Sem as variáveis, falham em vez de pular.
+
+```bash
+uv run pytest tests/e2e -m e2e -v   # ou o workflow "E2E HML"
+```
+
+- O usuário do caminho feliz é criado e apagado pelo teste. O do caminho de erro fica no
+  Cognito, porque a API busca o e-mail dele depois que o vídeo vai para `ERRO`.
+- A chegada do e-mail é conferida à mão.
+- A credencial AWS precisa de `AdminCreateUser`, `AdminSetUserPassword` e `AdminDeleteUser`
+  no User Pool, e o app client, do fluxo `USER_PASSWORD_AUTH` sem *client secret*.
+- `E2E_ESPERA_MAXIMA_S` (600) e `E2E_INTERVALO_S` (5) são opcionais.
+
+O contrato vem das #15 a #17. Os cards não fecham dois nomes, e o teste assume `itens` na
+listagem e `url` no download. Se a API usar outros, mudar em `tests/e2e/cliente.py` e
+`scripts/demo.sh`.
+
+`scripts/demo.sh <video>` faz o mesmo fluxo pelo terminal, para a gravação do vídeo. Precisa
+de `aws`, `curl` e `jq`, e das variáveis descritas no início do script.
+
 ## Esteira
 
 | Workflow | Quando | O que faz |
 |---|---|---|
 | `ci.yml` | todo PR e push na `main` | **tests**: ruff, mypy, contrato OpenAPI, pytest com cobertura ≥ 80% (com PostgreSQL). **sonar**: Quality Gate bloqueante. **imagem**: build, usuário não-root, Trivy, API no ar, OWASP ZAP e SIGTERM. |
 | `deploy-hml.yml` | push na `main` e `workflow_dispatch` | Imagem no ECR, Job de migração e rollout no namespace `video-api`. Com o ambiente desligado ou sem as variáveis, termina com aviso, sem implantar. |
+| `e2e-hml.yml` | `workflow_dispatch` | Teste ponta a ponta contra o HML no ar (ver abaixo). |
 
 ### Secrets e variáveis
 
@@ -106,6 +131,8 @@ uv run alembic revision -m "descrição"           # nova migração
 | `EKS_CLUSTER_NAME`, `TARGET_GROUP_ARN` | variável | environment `hml` | Cluster e target group do ALB (#9) |
 | `DB_SECRET_ID` | variável | environment `hml` | Segredo do RDS (#10) |
 | `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID` | variável | environment `hml` | Cognito (#12) |
+| `E2E_API_URL` | variável | environment `hml` | URL do API Gateway, para o teste ponta a ponta |
+| `E2E_EMAIL_ERRO`, `E2E_SENHA` | secret | environment `hml` | Usuário que recebe o e-mail de erro (endereço verificado no SES) e a senha dos usuários de teste |
 | `AWS_REGION`, `ECR_REPOSITORY` | variável | environment `hml` | Opcionais; padrões: `us-east-2` e `fiapx-hml-video-api` |
 
 O pod acessa a AWS por **EKS Pod Identity** (ServiceAccount `video-api/video-api`,
