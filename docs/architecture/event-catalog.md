@@ -133,7 +133,7 @@ Schema: [`video-falhou.v1.schema.json`](../contracts/events/video-falhou.v1.sche
 
 | `codigo` | Origem | Exemplo de `motivo` |
 |---|---|---|
-| `VIDEO_INVALIDO` | ffprobe/ffmpeg não lê o arquivo, ou duração acima do máximo | "O arquivo enviado não é um vídeo válido." |
+| `VIDEO_INVALIDO` | ffprobe/ffmpeg não lê o arquivo, ou duração (15 min) ou resolução (1080p) acima do máximo | "O arquivo não é um vídeo válido ou passa da duração ou da resolução máxima." |
 | `SEM_FRAMES` | ffmpeg terminou sem gerar nenhuma imagem | "Não foi possível extrair imagens do vídeo." |
 | `TEMPO_ESGOTADO` | ffmpeg passou do timeout a partir da 2ª tentativa (`ApproximateReceiveCount` ≥ 2); na 1ª, o job é tentado de novo | "O processamento do vídeo excedeu o tempo limite." |
 | `ARQUIVO_AUSENTE` | `NoSuchKey` (404) no vídeo. `403` é tratado como passageiro (ADR-0003 §5) | "O arquivo do vídeo não foi encontrado." |
@@ -149,7 +149,7 @@ Schema: [`video-falhou.v1.schema.json`](../contracts/events/video-falhou.v1.sche
   "occurredAt": "2026-12-03T14:32:12.330Z",
   "payload": {
     "codigo": "VIDEO_INVALIDO",
-    "motivo": "O arquivo enviado não é um vídeo válido."
+    "motivo": "O arquivo não é um vídeo válido ou passa da duração ou da resolução máxima."
   }
 }
 ```

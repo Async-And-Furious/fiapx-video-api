@@ -88,7 +88,7 @@ sequenceDiagram
         W->>J: ChangeMessageVisibility(300 s)
     and processamento
         W->>S3: GetObject do vídeo (streaming para diretório temporário)
-        W->>W: ffprobe (duração ≤ 15 min)
+        W->>W: ffprobe (duração ≤ 15 min, resolução ≤ 1080p)
         W->>W: ffmpeg -nostdin -vf fps=1 frame_%04d.png
         W->>W: zip (ZIP_STORED)
         W->>S3: PutObject zips/<userId>/<videoId>.zip (x-amz-meta-frames)
@@ -147,7 +147,7 @@ sequenceDiagram
 
     J-->>W: VideoProcessamentoSolicitado
     W->>S3: GetObject do vídeo
-    W->>W: falha permanente (corrompido, > 15 min, 0 frames, 404, timeout na 2ª tentativa)
+    W->>W: falha permanente (corrompido, > 15 min, > 1080p, 0 frames, 404, timeout na 2ª tentativa)
     Note over W: classificar_erro() → permanente<br/>stderr do ffmpeg só no log
     W->>R: VideoFalhou {codigo, motivo}
     Note over W,R: codigo ∈ VIDEO_INVALIDO, SEM_FRAMES,<br/>ARQUIVO_AUSENTE, TEMPO_ESGOTADO (tabela do catálogo)

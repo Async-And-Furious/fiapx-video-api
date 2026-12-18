@@ -73,6 +73,7 @@ duplicata do próprio SQS). Por isso:
 | Visibility timeout da fila de jobs | **300 s** | Maior que o caso típico (vídeo de poucos minutos a 1 frame/s). Jobs mais longos são cobertos pela extensão abaixo. O worker também passa `VisibilityTimeout=300` no `ReceiveMessage`, para não depender do padrão da fila. |
 | Extensão da visibilidade durante o job | a cada **60 s**, renova para **300 s** (`ChangeMessageVisibility`) | Cobre o pior caso (vídeo de 15 min, limite da #23) sem deixar o timeout da fila alto: se o pod morrer, a mensagem volta em até 5 min, não em horas. |
 | Duração máxima do vídeo | **15 min** | Acima disso é erro permanente (`VIDEO_INVALIDO`), para não estourar o `ephemeral-storage` com milhares de PNGs. |
+| Resolução máxima do vídeo | **1080p** (1920×1080 ou 1080×1920) | Decisão do grupo em 18/12/2026. Acima disso é erro permanente (`VIDEO_INVALIDO`), conferido com o ffprobe antes da extração: um frame 4K pesa até quatro vezes mais e o pior caso não caberia no disco do pod. |
 | Timeout do ffmpeg | **10 min** | Na 1ª tentativa é erro passageiro (o timeout pode vir de CPU limitada, com 2 jobs por pod); a partir da 2ª, `TEMPO_ESGOTADO` permanente. |
 | `maxReceiveCount` (redrive para a DLQ) | **5** | Pedido da #11 (≥ 5): SIGTERM, Spot e falhas passageiras contam como tentativa. |
 | Visibility timeout da fila de resultados | **60 s** | O processamento na API é um `UPDATE` e, no erro, um e-mail: segundos. |
@@ -93,7 +94,7 @@ mudança deve ser registrada nesta ADR.
   expira. Depois de 5 recepções sem sucesso, o SQS move a mensagem para a DLQ
   na tentativa da 6ª (ela não é entregue uma 6ª vez ao worker).
 - **Erro permanente** (vídeo corrompido, formato não lido pelo ffmpeg, zero
-  frames, vídeo longo demais, objeto ausente com `404`): o worker publica
+  frames, vídeo longo demais ou acima de 1080p, objeto ausente com `404`): o worker publica
   `VideoFalhou` **na hora** e apaga a mensagem. Tentar de novo não adianta.
 - O `403` no vídeo não é permanente: o `HeadObject` não distingue "sem
   permissão" de credencial expirada ou policy aplicada errada, e tratá-lo como
