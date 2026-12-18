@@ -4,12 +4,14 @@ O API Gateway já valida o JWT, mas o ALB interno é alcançável por qualquer p
 VPC, então a API confere assinatura, emissor, validade e client de novo.
 """
 
+from collections.abc import AsyncIterator
 from typing import Annotated, Any
 
 import jwt
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from video_api.application.correlacao import correlacao
 from video_api.configuracao import ConfiguracaoCognito
 
 _bearer = HTTPBearer(auto_error=False)
@@ -55,4 +57,17 @@ def usuario_atual(
     )
 
 
-UsuarioAtual = Annotated[str, Depends(usuario_atual)]
+async def usuario_correlacionado(
+    sub: Annotated[str, Depends(usuario_atual)],
+) -> AsyncIterator[str]:
+    """``usuario_atual`` com o ``user_id`` em todo log do resto da requisição (#27).
+
+    É ``async`` de propósito: uma dependência ``def`` roda numa thread do pool, e o que ela
+    muda no contexto não volta para a rota. Esta roda na task da requisição, e a rota, mesmo
+    ``def``, recebe uma cópia desse contexto na thread dela.
+    """
+    with correlacao(user_id=sub):
+        yield sub
+
+
+UsuarioAtual = Annotated[str, Depends(usuario_correlacionado)]
