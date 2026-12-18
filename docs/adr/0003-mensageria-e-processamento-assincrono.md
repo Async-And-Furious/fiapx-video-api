@@ -73,11 +73,13 @@ duplicata do próprio SQS). Por isso:
 | Visibility timeout da fila de jobs | **300 s** | Maior que o caso típico (vídeo de poucos minutos a 1 frame/s). Jobs mais longos são cobertos pela extensão abaixo. O worker também passa `VisibilityTimeout=300` no `ReceiveMessage`, para não depender do padrão da fila. |
 | Extensão da visibilidade durante o job | a cada **60 s**, renova para **300 s** (`ChangeMessageVisibility`) | Cobre o pior caso (vídeo de 15 min, limite da #23) sem deixar o timeout da fila alto: se o pod morrer, a mensagem volta em até 5 min, não em horas. |
 | Duração máxima do vídeo | **15 min** | Acima disso é erro permanente (`VIDEO_INVALIDO`), para não estourar o `ephemeral-storage` com milhares de PNGs. |
+| Resolução máxima do vídeo | **1080p** (1920×1080 ou 1080×1920) | Decisão do grupo em 18/12/2026. Acima disso é erro permanente (`VIDEO_INVALIDO`), conferido com o ffprobe antes da extração: um frame 4K pesa até quatro vezes mais e o pior caso não caberia no disco do pod. |
 | Timeout do ffmpeg | **10 min** | Na 1ª tentativa é erro passageiro (o timeout pode vir de CPU limitada, com 2 jobs por pod); a partir da 2ª, `TEMPO_ESGOTADO` permanente. |
 | `maxReceiveCount` (redrive para a DLQ) | **5** | Pedido da #11 (≥ 5): SIGTERM, Spot e falhas passageiras contam como tentativa. |
 | Visibility timeout da fila de resultados | **60 s** | O processamento na API é um `UPDATE` e, no erro, um e-mail: segundos. |
 | Long polling | `WaitTimeSeconds=20` | Menos chamadas vazias e menor custo. |
-| Concorrência por pod do worker | **2 jobs** (`ThreadPoolExecutor(max_workers=2)`) | Alinhado a `requests.cpu=1000m` e `limits.cpu=2000m`: ~1 vCPU por ffmpeg. Em 2 × `t3.medium` cabem 2 ou 3 pods (#20, #25). |
+| Concorrência por pod do worker | **2 jobs** (`WORKER_CONCORRENCIA=2`, uma thread *daemon* por job, limitada pelas vagas; ver seção 8) | Alinhado a `requests.cpu=1000m` e `limits.cpu=2000m`: ~1 vCPU por ffmpeg. Em 2 × `t3.medium` cabem 2 ou 3 pods (#20, #25). |
+| Disco temporário por pod do worker | `emptyDir.sizeLimit` **13Gi**, `limits.ephemeral-storage` **14Gi**, request **2Gi** | Pior caso medido: PNG 1080p de ruído com ~6,24 MB, 902 frames ≈ 5,6 GB (5,2 GiB) por job, mais o vídeo (até 1 GiB, enquanto o limite de upload da #13 não é definido). Passar do `sizeLimit` despeja o pod. O pior caso de dois pods no mesmo nó (2 × `sizeLimit` = 26 GiB) não cabe no disco padrão de 20 GiB do nó do EKS: ver Riscos. |
 | Prazo de desligamento do pod (`terminationGracePeriodSeconds`) | **120 s** | O worker espera os jobs por até 90 s, contados do SIGTERM, e mais 10 s depois de cancelar; o que não terminar volta à fila na hora (visibilidade 0). |
 | Escala horizontal | HPA por CPU (decidido em 30/11, #20 e #25) | KEDA fora do escopo. |
 
@@ -92,7 +94,7 @@ mudança deve ser registrada nesta ADR.
   expira. Depois de 5 recepções sem sucesso, o SQS move a mensagem para a DLQ
   na tentativa da 6ª (ela não é entregue uma 6ª vez ao worker).
 - **Erro permanente** (vídeo corrompido, formato não lido pelo ffmpeg, zero
-  frames, vídeo longo demais, objeto ausente com `404`): o worker publica
+  frames, vídeo longo demais ou acima de 1080p, objeto ausente com `404`): o worker publica
   `VideoFalhou` **na hora** e apaga a mensagem. Tentar de novo não adianta.
 - O `403` no vídeo não é permanente: o `HeadObject` não distingue "sem
   permissão" de credencial expirada ou policy aplicada errada, e tratá-lo como
@@ -152,8 +154,13 @@ Ao consumir `VideoFalhou`, a `video-api`:
 
 ### 8. Concorrência e desligamento
 
-- O worker busca no SQS **no máximo o número de vagas livres** no pool (até
-  10, o limite do `ReceiveMessage`). Nunca uma thread por mensagem.
+- O worker busca no SQS **no máximo o número de vagas livres** (até 10, o
+  limite do `ReceiveMessage`), então nunca há mais de N jobs no pod.
+- Cada job roda numa thread *daemon*, e não num `ThreadPoolExecutor`: o
+  `concurrent.futures` espera as threads do pool no fim do interpretador, e um
+  job que ignore o cancelamento (ex.: chamada bloqueante ao S3) seguraria o pod
+  até o SIGKILL. Com thread *daemon*, o worker devolve a mensagem e sai
+  (fiapx-video-worker#2).
 - No **SIGTERM**: para de buscar, espera os jobs em andamento por até 90 s
   (contados do sinal), encerra o ffmpeg dos que não terminaram e **não apaga**
   essas mensagens: devolve cada uma à fila **na hora** (`ChangeMessageVisibility`
@@ -233,13 +240,18 @@ duas vezes ao mesmo tempo.
   reprocessamento manual, e o requisito de notificação fica incompleto.
 - **Capacidade do cluster:** o HPA cria pods, mas sem autoscaler de nós; em
   2 × `t3.medium` o teto é de 2 ou 3 workers (#25).
+- **Disco dos nós:** o request de `ephemeral-storage` (2Gi) é o caso comum, e
+  o limit (14Gi) é o pior caso. Dois workers no pior caso no mesmo nó usam
+  2 × `sizeLimit` = 26 GiB, mais que o disco padrão de 20 GiB do nó do EKS; o kubelet
+  então despeja pods por *DiskPressure* (as mensagens voltam à fila). Mitigação:
+  disco do nó maior no node group (#9) ou limite de upload menor (#13).
 - **SES em sandbox:** só entrega para endereços verificados (#11).
 
 ## Atendimento aos requisitos da p.3
 
 | Requisito | Onde é atendido |
 |---|---|
-| Processar mais de um vídeo ao mesmo tempo | Seção 8: `ThreadPoolExecutor` com N jobs por pod × N pods pelo HPA. Diagrama: [processing-flow.md §Caminho feliz](../architecture/processing-flow.md#caminho-feliz), passo do worker. |
+| Processar mais de um vídeo ao mesmo tempo | Seção 8: N jobs por pod (threads limitadas pelas vagas) × N pods pelo HPA. Diagrama: [processing-flow.md §Caminho feliz](../architecture/processing-flow.md#caminho-feliz), passo do worker. |
 | Em pico, não perder requisição | Seções 1 a 3: upload direto ao S3, fila SQS com retenção de 14 dias, at-least-once e apagar só depois do efeito. Diagrama: [processing-flow.md §Pico](../architecture/processing-flow.md#pico-e-queda-de-pod). |
 | Notificar o usuário em caso de erro | Seções 5 e 6: erro permanente ou DLQ → `VideoFalhou` → `ERRO` → e-mail SES. Diagrama: [processing-flow.md §Caminho de erro](../architecture/processing-flow.md#caminho-de-erro). |
 

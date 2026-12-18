@@ -45,7 +45,7 @@ passa por esta ADR.
 | AWS (S3, SQS, SES, Cognito) | boto3 | 1.44 | SDK oficial da AWS; credencial por EKS Pod Identity (#12) |
 | Banco | SQLAlchemy + psycopg | 2.1 / 3.3 | ORM e driver do PostgreSQL |
 | Migrações | Alembic | 1.20 | São o "script de criação do banco" da p.4 (#4) |
-| Worker (`video-worker`) | Processo Python com `ThreadPoolExecutor` e long polling no SQS | (biblioteca padrão) | ffmpeg via `subprocess`, instalado do pacote Debian na imagem. Concorrência e prazos na [ADR-0003](./0003-mensageria-e-processamento-assincrono.md) |
+| Worker (`video-worker`) | Processo Python com threads limitadas pela concorrência e long polling no SQS | (biblioteca padrão) | ffmpeg via `subprocess`, instalado do pacote Debian na imagem. Concorrência e prazos na [ADR-0003](./0003-mensageria-e-processamento-assincrono.md) |
 | Dependências | `uv` | 0.13 | `pyproject.toml` + `uv.lock`; o `uv sync --frozen` também é usado no build da imagem |
 | Lint e formatação | `ruff` | 0.17 | Substitui o eslint e o prettier da Fase 4 |
 | Tipos | `mypy` | 2.4 | Substitui o `tsc` da Fase 4 |
