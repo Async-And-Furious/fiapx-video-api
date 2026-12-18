@@ -79,7 +79,7 @@ duplicata do próprio SQS). Por isso:
 | Visibility timeout da fila de resultados | **60 s** | O processamento na API é um `UPDATE` e, no erro, um e-mail: segundos. |
 | Long polling | `WaitTimeSeconds=20` | Menos chamadas vazias e menor custo. |
 | Concorrência por pod do worker | **2 jobs** (`WORKER_CONCORRENCIA=2`, uma thread *daemon* por job, limitada pelas vagas; ver seção 8) | Alinhado a `requests.cpu=1000m` e `limits.cpu=2000m`: ~1 vCPU por ffmpeg. Em 2 × `t3.medium` cabem 2 ou 3 pods (#20, #25). |
-| Disco temporário por pod do worker | `emptyDir.sizeLimit` **13Gi**, `limits.ephemeral-storage` **14Gi**, request **2Gi** | Pior caso medido: PNG 1080p de ruído com ~6,24 MB, 902 frames ≈ 5,3 GiB por job, mais o vídeo (até 1 GiB, enquanto o limite de upload da #13 não é definido). Passar do `sizeLimit` despeja o pod. O pior caso de dois pods no mesmo nó (~26 GiB) não cabe no disco padrão de 20 GiB do nó do EKS: ver Riscos. |
+| Disco temporário por pod do worker | `emptyDir.sizeLimit` **13Gi**, `limits.ephemeral-storage` **14Gi**, request **2Gi** | Pior caso medido: PNG 1080p de ruído com ~6,24 MB, 902 frames ≈ 5,6 GB (5,2 GiB) por job, mais o vídeo (até 1 GiB, enquanto o limite de upload da #13 não é definido). Passar do `sizeLimit` despeja o pod. O pior caso de dois pods no mesmo nó (2 × `sizeLimit` = 26 GiB) não cabe no disco padrão de 20 GiB do nó do EKS: ver Riscos. |
 | Prazo de desligamento do pod (`terminationGracePeriodSeconds`) | **120 s** | O worker espera os jobs por até 90 s, contados do SIGTERM, e mais 10 s depois de cancelar; o que não terminar volta à fila na hora (visibilidade 0). |
 | Escala horizontal | HPA por CPU (decidido em 30/11, #20 e #25) | KEDA fora do escopo. |
 
@@ -242,7 +242,7 @@ duas vezes ao mesmo tempo.
   2 × `t3.medium` o teto é de 2 ou 3 workers (#25).
 - **Disco dos nós:** o request de `ephemeral-storage` (2Gi) é o caso comum, e
   o limit (14Gi) é o pior caso. Dois workers no pior caso no mesmo nó usam
-  cerca de 26 GiB, mais que o disco padrão de 20 GiB do nó do EKS; o kubelet
+  2 × `sizeLimit` = 26 GiB, mais que o disco padrão de 20 GiB do nó do EKS; o kubelet
   então despeja pods por *DiskPressure* (as mensagens voltam à fila). Mitigação:
   disco do nó maior no node group (#9) ou limite de upload menor (#13).
 - **SES em sandbox:** só entrega para endereços verificados (#11).

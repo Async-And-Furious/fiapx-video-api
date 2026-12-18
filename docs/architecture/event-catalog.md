@@ -12,13 +12,19 @@
 |---|---|---|---|---|
 | `VideoProcessamentoSolicitado` | `fiapx-hml-video-jobs` | `video-api` | `video-worker` | Upload confirmado (`POST /videos/{id}/confirmar`) |
 | `VideoProcessamentoIniciado` ¹ | `fiapx-hml-video-results` | `video-worker` | `video-api` | O worker aceitou o job (vaga no pool) |
-| `VideoProcessado` | `fiapx-hml-video-results` | `video-worker` (processamento ou consumidor da DLQ) | `video-api` | Zip gravado no S3, ou já existia (replay idempotente, inclusive pela DLQ) |
-| `VideoFalhou` | `fiapx-hml-video-results` | `video-worker` (processamento ou consumidor da DLQ) | `video-api` | Erro permanente, ou mensagem na DLQ de jobs sem zip no S3 |
+| `VideoProcessado` | `fiapx-hml-video-results` | `video-worker` (processamento ou consumidor da DLQ ²) | `video-api` | Zip gravado no S3, ou já existia (replay idempotente, inclusive pela DLQ) |
+| `VideoFalhou` | `fiapx-hml-video-results` | `video-worker` (processamento ou consumidor da DLQ ²) | `video-api` | Erro permanente, ou mensagem na DLQ de jobs sem zip no S3 |
 
 ¹ **Proposto, pendente de validação do grupo** (épicos #13 e #20). Permite o
 status `PROCESSANDO`. A publicação é *best effort*: se falhar, o worker loga e
 segue; o fluxo funciona sem ele, porque `CONCLUIDO` e `ERRO` são aceitos a
 partir de `NA_FILA`.
+
+² **Consumidor da DLQ pendente de validação do grupo** (épico #20). O worker já
+nasce com ele ligado (`CONSUMIR_DLQ=true`), porque sem ele um vídeo que esgota
+as tentativas fica preso em `NA_FILA` ou `PROCESSANDO`. Se o grupo recusar, a
+flag é desligada no ConfigMap do worker, e o tratamento passa a ser alarme e
+reprocessamento manual.
 
 **Regra para a `video-api` enquanto a pendência não é decidida:** aceitar
 `VideoProcessamentoIniciado` e apagar a mensagem (usando-o para `PROCESSANDO`,
@@ -137,7 +143,7 @@ Schema: [`video-falhou.v1.schema.json`](../contracts/events/video-falhou.v1.sche
 | `SEM_FRAMES` | ffmpeg terminou sem gerar nenhuma imagem | "Não foi possível extrair imagens do vídeo." |
 | `TEMPO_ESGOTADO` | ffmpeg passou do timeout a partir da 2ª tentativa (`ApproximateReceiveCount` ≥ 2); na 1ª, o job é tentado de novo | "O processamento do vídeo excedeu o tempo limite." |
 | `ARQUIVO_AUSENTE` | `NoSuchKey` (404) no vídeo. `403` é tratado como passageiro (ADR-0003 §5) | "O arquivo do vídeo não foi encontrado." |
-| `TENTATIVAS_ESGOTADAS` | Consumidor da DLQ de jobs | "Não foi possível processar o vídeo após várias tentativas." |
+| `TENTATIVAS_ESGOTADAS` | Consumidor da DLQ de jobs ² | "Não foi possível processar o vídeo após várias tentativas." |
 
 ```json
 {
