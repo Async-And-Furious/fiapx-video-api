@@ -66,6 +66,21 @@ As rotas de vídeo chegam nas #15 a #17. Elas usam a dependência `UsuarioAtual`
 que valida o access token do Cognito (assinatura, emissor, validade e client) e
 entrega o `sub`.
 
+## Métricas de negócio
+
+Eventos customizados na New Relic (#28), pela porta `application/metricas.py`
+(`MetricasDeNegocio`) e pelo adapter `adapters/metricas.py` (`MetricasNewRelic`).
+Têm só ids e status, sem dado pessoal:
+
+| Evento | Quem registra | Atributos |
+|---|---|---|
+| `UploadSolicitadoMetric` | Solicitar upload (#15) | `video_id` |
+| `UploadConfirmadoMetric` | Confirmar upload (#16) | `video_id` |
+| `VideoStatusMudou` | Toda mudança de status (#16 e #18) | `video_id`, `de`, `para` |
+
+Os casos de uso recebem a porta pelo construtor; nos testes, use `SemMetricas`.
+Uma falha do agente vira aviso no log e não afeta a requisição.
+
 ## Configuração
 
 | Variável | Padrão | Descrição |
