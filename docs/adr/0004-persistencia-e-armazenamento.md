@@ -91,8 +91,8 @@ para o log.
   versionadas junto com o código.
 - `alembic upgrade head` roda no deploy. O mecanismo (Job ou init container) é
   do esqueleto, #14.
-- `alembic upgrade head --sql > schema.sql` gera o SQL puro para a entrega da
-  p.4 (#32).
+- Para gerar o SQL da entrega (p.4, #32), siga o [passo de regeneração no
+  README](../../README.md#banco).
 - O banco `fiapx` em si, o RDS e o bucket são criados pelo Terraform (#10), que
   completa o "script de criação do banco de dados ou de outros recursos".
 

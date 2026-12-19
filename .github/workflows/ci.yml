@@ -2,7 +2,7 @@ name: CI
 
 # Esteira de todo PR (fiapx-video-api#6 e #14): tests (ruff, mypy, contrato OpenAPI,
 # pytest com 80% de cobertura), sonar e imagem (build, Trivy e OWASP ZAP).
-# Nenhuma credencial AWS: a AWS é simulada com moto.
+# Os testes simulam o Secrets Manager com moto, sem credenciais reais.
 on:
   push:
     branches: [main]
@@ -62,8 +62,16 @@ jobs:
       - name: Testes com gate de cobertura (80%)
         run: uv run pytest --cov --cov-report=term --cov-report=xml
 
-      - name: Script SQL das migrações (entregável da p.4)
-        run: uv run alembic upgrade head --sql > schema.sql
+      - name: Conferir o schema SQL das migrações
+        shell: bash
+        run: |
+          schema="$RUNNER_TEMP/fiapx-schema.sql"
+          uv run --frozen --no-sync alembic upgrade head --sql > "$schema"
+          test -s "$schema"
+          if ! diff -u docs/schema.sql "$schema"; then
+            echo '::error::Regenere docs/schema.sql conforme o README e inclua o arquivo neste PR.'
+            exit 1
+          fi
 
       - name: Publicar cobertura e script SQL
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -71,7 +79,7 @@ jobs:
           name: relatorios
           path: |
             coverage.xml
-            schema.sql
+            docs/schema.sql
           retention-days: 7
 
   sonar:
