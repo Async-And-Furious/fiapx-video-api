@@ -1,8 +1,11 @@
 # fiapx-video-api
 
-API da FIAP X (Fase 5): cadastra o vídeo, devolve a URL de upload, lista o status,
-entrega o zip e consome o resultado do processamento. Por enquanto é o esqueleto
-(#14): health checks, autenticação, migração do banco e esteira de CI/CD.
+A API da FIAP X (Fase 5) é responsável pelo cadastro de vídeos, pelas URLs
+temporárias de upload e download, pelo envio à fila e pela consulta de status.
+O worker extrai os quadros e gera o ZIP. Esta versão da API oferece health
+checks, autenticação, migração do banco e CI/CD. As rotas de vídeo e o consumo
+dos resultados entram nas #15 a #18.
+[Divisão de responsabilidades](docs/adr/0002-divisao-em-servicos.md)
 
 Também guarda a documentação de arquitetura do sistema inteiro, em [`docs/`](docs/).
 
@@ -30,19 +33,28 @@ Pré-requisitos: [uv](https://docs.astral.sh/uv/) (baixa o Python 3.14 sozinho) 
 Docker, para o PostgreSQL.
 
 ```bash
-uv sync                                   # dependências (uv.lock)
+uv sync --frozen                          # dependências (uv.lock)
 uv run ruff check . && uv run ruff format --check .
 uv run mypy
-uv run pytest --cov                       # cobertura mínima: 80%
+uv run pytest tests/unit --cov            # cobertura mínima: 80%
 uv run python scripts/exportar_openapi.py # depois de mudar uma rota
 ```
 
-O teste da migração só roda com `DATABASE_URL` definida. No PowerShell:
+O teste de integração é pulado sem `DATABASE_URL`. Ele reverte e reaplica a
+migração, então aponte essa variável apenas para um PostgreSQL local descartável.
+Os testes unitários simulam o Secrets Manager com `moto` e validam o JWT com
+chaves geradas no teste, sem consultar o Cognito. A suíte atual roda sem
+credenciais reais nem serviços externos.
+
+No PowerShell, inicie o banco e aguarde `pg_isready` indicar que ele aceita
+conexões antes de rodar a migração e a suíte completa:
 
 ```powershell
-docker run -d --name fiapx-postgres -e POSTGRES_PASSWORD=local -e POSTGRES_DB=fiapx -p 5432:5432 postgres:16
+docker run --rm -d --name fiapx-postgres -e POSTGRES_PASSWORD=local -e POSTGRES_DB=fiapx -p 127.0.0.1:5432:5432 postgres:16
+docker exec fiapx-postgres pg_isready -h 127.0.0.1 -U postgres -d fiapx
 $env:DATABASE_URL = "postgresql+psycopg://postgres:local@127.0.0.1:5432/fiapx"
 uv run alembic upgrade head
+uv run pytest --cov
 ```
 
 Subir a API local (o JWT só é conferido nas rotas protegidas):
@@ -54,6 +66,9 @@ uv run python -m video_api.main
 ```
 
 Swagger em <http://localhost:8000/docs>.
+
+Ao terminar, pare o banco descartável com `docker stop fiapx-postgres` e limpe
+a variável no PowerShell com `Remove-Item Env:DATABASE_URL`.
 
 ## Endpoints
 
@@ -113,16 +128,43 @@ Configuração inválida: a API registra o erro e sai com código `2`.
 
 ```bash
 uv run alembic upgrade head                      # aplica
-uv run alembic upgrade head --sql > schema.sql   # gera o SQL (entregável da p.4)
 uv run alembic revision -m "descrição"           # nova migração
 ```
 
+Para regenerar [`docs/schema.sql`](docs/schema.sql) a partir das migrações,
+execute o bloco em Bash na raiz do repositório após `uv sync --frozen`.
+O modo offline gera o SQL da primeira revisão até `head` sem conectar ao
+banco nem ler segredos.
+[Modelo de dados](docs/architecture/data-model.md)
+
+```bash
+(
+  schema=$(mktemp docs/schema.sql.XXXXXX) || exit 1
+  trap 'rm -f -- "$schema"' EXIT
+  uv run --frozen --no-sync alembic upgrade head --sql > "$schema" &&
+    test -s "$schema" &&
+    mv "$schema" docs/schema.sql
+)
+```
+
+Inclua `docs/schema.sql` no mesmo PR que altera a migração. O CI compara o
+arquivo versionado com o SQL regenerado e inclui o schema no artefato
+`relatorios`.
+
 ## Esteira
+
+Em homologação, siga o guia do
+[fiapx-infra](https://github.com/Async-And-Furious/fiapx-infra) para preparar
+`base` e depois `runtime`. Com o ambiente `hml` configurado e o cluster ativo,
+o workflow **Deploy HML** pode ser executado na `main` pela aba **Actions**.
+Ele publica a imagem no ECR com o SHA do commit, executa a migração e atualiza
+os serviços no Kubernetes. Após o rollout e com a rota publicada no API Gateway,
+`GET /health/ready` deve retornar 200.
 
 | Workflow | Quando | O que faz |
 |---|---|---|
-| `ci.yml` | todo PR e push na `main` | **tests**: ruff, mypy, contrato OpenAPI, pytest com cobertura ≥ 80% (com PostgreSQL). **sonar**: Quality Gate bloqueante. **imagem**: build, usuário não-root, Trivy, API no ar, OWASP ZAP e SIGTERM. |
-| `deploy-hml.yml` | push na `main` e `workflow_dispatch` | Imagem no ECR, Job de migração e rollout no namespace `video-api`. Com o ambiente desligado ou sem as variáveis, termina com aviso, sem implantar. |
+| `ci.yml` | todo PR e push na `main` | **tests**: ruff, mypy, contrato OpenAPI, pytest com cobertura ≥ 80% (com PostgreSQL) e conferência do schema SQL. **sonar**: Quality Gate bloqueante. **imagem**: build, usuário não-root, Trivy, API no ar, OWASP ZAP e SIGTERM. |
+| `deploy-hml.yml` | push na `main` que altera arquivos do deploy ou execução manual na `main` | Imagem no ECR, Job de migração e rollout no namespace `video-api`. Com o ambiente desligado ou sem as variáveis, termina com aviso, sem implantar. |
 
 ### Secrets e variáveis
 

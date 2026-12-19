@@ -121,5 +121,7 @@ lugar (#14):
 
 ```bash
 alembic upgrade head                      # aplica no banco
-alembic upgrade head --sql > schema.sql   # gera o SQL, sem conectar
 ```
+
+Para gerar o SQL sem conectar ao banco, siga o [passo de regeneração no
+README](../../README.md#banco).
