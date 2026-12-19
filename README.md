@@ -79,6 +79,21 @@ e esses três campos viram atributos pesquisáveis.
 - Nunca logar token, URL pré-assinada nem e-mail. Um teste confere que o token não aparece
   nem em `DEBUG`.
 
+## Métricas de negócio
+
+Eventos customizados na New Relic (#28), pela porta `application/metricas.py`
+(`MetricasDeNegocio`) e pelo adapter `adapters/metricas.py` (`MetricasNewRelic`).
+Têm só ids e status, sem dado pessoal:
+
+| Evento | Quem registra | Atributos |
+|---|---|---|
+| `UploadSolicitadoMetric` | Solicitar upload (#15) | `video_id` |
+| `UploadConfirmadoMetric` | Confirmar upload (#16) | `video_id` |
+| `VideoStatusMudou` | Toda mudança de status (#16 e #18) | `video_id`, `de`, `para` |
+
+Os casos de uso recebem a porta pelo construtor; nos testes, use `SemMetricas`.
+Uma falha do agente vira aviso no log e não afeta a requisição.
+
 ## Configuração
 
 | Variável | Padrão | Descrição |
