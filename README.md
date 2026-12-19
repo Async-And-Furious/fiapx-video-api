@@ -1,1 +1,112 @@
 # fiapx-video-api
+
+API da FIAP X (Fase 5): cadastra o vídeo, devolve a URL de upload, lista o status,
+entrega o zip e consome o resultado do processamento. Por enquanto é o esqueleto
+(#14): health checks, autenticação, migração do banco e esteira de CI/CD.
+
+Também guarda a documentação de arquitetura do sistema inteiro, em [`docs/`](docs/).
+
+## Estrutura
+
+```
+src/video_api/
+├── domain/         # regras puras, sem framework ou AWS
+├── application/    # casos de uso e portas (typing.Protocol)
+├── adapters/
+│   ├── http/       # rotas FastAPI e validação do JWT
+│   ├── db/         # conexão e modelos SQLAlchemy
+│   └── logs.py     # logs em JSON
+├── configuracao.py # variáveis de ambiente e segredo do banco
+├── main.py         # composition root da API
+└── consumidor.py   # processo da fila de resultados (consome a partir da #18)
+alembic/            # migrações: o script de criação do banco
+k8s/                # Namespace, ServiceAccount, ConfigMap, Job, Deployments, Service, TargetGroupBinding
+tests/
+```
+
+## Desenvolvimento
+
+Pré-requisitos: [uv](https://docs.astral.sh/uv/) (baixa o Python 3.14 sozinho) e
+Docker, para o PostgreSQL.
+
+```bash
+uv sync                                   # dependências (uv.lock)
+uv run ruff check . && uv run ruff format --check .
+uv run mypy
+uv run pytest --cov                       # cobertura mínima: 80%
+uv run python scripts/exportar_openapi.py # depois de mudar uma rota
+```
+
+O teste da migração só roda com `DATABASE_URL` definida. No PowerShell:
+
+```powershell
+docker run -d --name fiapx-postgres -e POSTGRES_PASSWORD=local -e POSTGRES_DB=fiapx -p 5432:5432 postgres:16
+$env:DATABASE_URL = "postgresql+psycopg://postgres:local@127.0.0.1:5432/fiapx"
+uv run alembic upgrade head
+```
+
+Subir a API local (o JWT só é conferido nas rotas protegidas):
+
+```powershell
+$env:COGNITO_USER_POOL_ID = "us-east-2_local"
+$env:COGNITO_CLIENT_ID = "local"
+uv run python -m video_api.main
+```
+
+Swagger em <http://localhost:8000/docs>.
+
+## Endpoints
+
+| Método | Rota | Token | Resposta |
+|---|---|---|---|
+| GET | `/health/live` | não | 200 se o processo está no ar |
+| GET | `/health/ready` | não | 200 com o banco acessível, senão 503 |
+
+As rotas de vídeo chegam nas #15 a #17. Elas usam a dependência `UsuarioAtual`,
+que valida o access token do Cognito (assinatura, emissor, validade e client) e
+entrega o `sub`.
+
+## Configuração
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `DATABASE_URL` | — | Conexão direta (local e CI). Tem prioridade sobre o segredo |
+| `DB_SECRET_ID` | — | Segredo do RDS no Secrets Manager: `{username, password, host, port, dbname}` |
+| `DB_CA_BUNDLE` | `/app/certs/global-bundle.pem` | Certificados do RDS (`sslmode=verify-full`) |
+| `COGNITO_USER_POOL_ID` | obrigatória | User Pool que emite os tokens |
+| `COGNITO_CLIENT_ID` | obrigatória | App client aceito |
+| `AWS_REGION` | `us-east-2` | Região AWS |
+| `NEW_RELIC_LICENSE_KEY` | — | Sem ela, o agente não reporta |
+| `NEW_RELIC_APP_NAME` | — | `fiapx-video-api-hml` em HML |
+
+Configuração inválida: a API registra o erro e sai com código `2`.
+
+## Banco
+
+```bash
+uv run alembic upgrade head                      # aplica
+uv run alembic upgrade head --sql > schema.sql   # gera o SQL (entregável da p.4)
+uv run alembic revision -m "descrição"           # nova migração
+```
+
+## Esteira
+
+| Workflow | Quando | O que faz |
+|---|---|---|
+| `ci.yml` | todo PR e push na `main` | **tests**: ruff, mypy, contrato OpenAPI, pytest com cobertura ≥ 80% (com PostgreSQL). **sonar**: Quality Gate bloqueante. **imagem**: build, usuário não-root, Trivy, API no ar, OWASP ZAP e SIGTERM. |
+| `deploy-hml.yml` | push na `main` e `workflow_dispatch` | Imagem no ECR, Job de migração e rollout no namespace `video-api`. Com o ambiente desligado ou sem as variáveis, termina com aviso, sem implantar. |
+
+### Secrets e variáveis
+
+| Nome | Tipo | Onde | Uso |
+|---|---|---|---|
+| `SONAR_TOKEN` | secret | repositório | Projeto `Async-And-Furious_fiapx-video-api` no SonarCloud |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | secret | environment `hml` | ECR e EKS (o session token é opcional) |
+| `NEW_RELIC_LICENSE_KEY` | secret | environment `hml` | Agente da New Relic (opcional) |
+| `EKS_CLUSTER_NAME`, `TARGET_GROUP_ARN` | variável | environment `hml` | Cluster e target group do ALB (#9) |
+| `DB_SECRET_ID` | variável | environment `hml` | Segredo do RDS (#10) |
+| `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID` | variável | environment `hml` | Cognito (#12) |
+| `AWS_REGION`, `ECR_REPOSITORY` | variável | environment `hml` | Opcionais; padrões: `us-east-2` e `fiapx-hml-video-api` |
+
+O pod acessa a AWS por **EKS Pod Identity** (ServiceAccount `video-api/video-api`,
+associação na #12): nenhuma credencial fixa.

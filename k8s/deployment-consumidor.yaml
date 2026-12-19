@@ -1,0 +1,50 @@
+# Mesma imagem da API, outro comando. Zero réplicas até a fiapx-video-api#18 consumir a fila.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: video-api-consumidor
+  namespace: video-api
+  labels:
+    app: video-api-consumidor
+spec:
+  replicas: 0
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app: video-api-consumidor
+  template:
+    metadata:
+      labels:
+        app: video-api-consumidor
+      annotations:
+        fiapx/config-hash: "${CONFIG_HASH}"
+    spec:
+      serviceAccountName: video-api
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: consumidor
+          image: "${IMAGEM}"
+          command: ["newrelic-admin", "run-program", "python", "-m", "video_api.consumidor"]
+          envFrom:
+            - configMapRef:
+                name: video-api-config
+            - secretRef:
+                name: video-api-secrets
+                optional: true
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

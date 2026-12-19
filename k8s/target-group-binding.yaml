@@ -1,0 +1,12 @@
+# Registra os pods no target group do ALB interno (fiapx-video-api#9), sem Ingress.
+apiVersion: elbv2.k8s.aws/v1beta1
+kind: TargetGroupBinding
+metadata:
+  name: video-api
+  namespace: video-api
+spec:
+  targetGroupARN: "${TARGET_GROUP_ARN}"
+  targetType: ip
+  serviceRef:
+    name: video-api
+    port: 8000

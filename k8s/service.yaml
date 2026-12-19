@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: video-api
+  namespace: video-api
+  labels:
+    app: video-api
+spec:
+  type: ClusterIP
+  selector:
+    app: video-api
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
