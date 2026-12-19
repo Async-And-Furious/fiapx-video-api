@@ -12,19 +12,26 @@
 |---|---|---|---|---|
 | `VideoProcessamentoSolicitado` | `fiapx-hml-video-jobs` | `video-api` | `video-worker` | Upload confirmado (`POST /videos/{id}/confirmar`) |
 | `VideoProcessamentoIniciado` ¹ | `fiapx-hml-video-results` | `video-worker` | `video-api` | O worker aceitou o job (vaga no pool) |
-| `VideoProcessado` | `fiapx-hml-video-results` | `video-worker` (processamento ou consumidor da DLQ) | `video-api` | Zip gravado no S3, ou já existia (replay idempotente, inclusive pela DLQ) |
-| `VideoFalhou` | `fiapx-hml-video-results` | `video-worker` (processamento ou consumidor da DLQ) | `video-api` | Erro permanente, ou mensagem na DLQ de jobs sem zip no S3 |
+| `VideoProcessado` | `fiapx-hml-video-results` | `video-worker` (processamento ou consumidor da DLQ ²) | `video-api` | Zip gravado no S3, ou já existia (replay idempotente, inclusive pela DLQ) |
+| `VideoFalhou` | `fiapx-hml-video-results` | `video-worker` (processamento ou consumidor da DLQ ²) | `video-api` | Erro permanente, ou mensagem na DLQ de jobs sem zip no S3 |
 
 ¹ **Proposto, pendente de validação do grupo** (épicos #13 e #20). Permite o
 status `PROCESSANDO`. A publicação é *best effort*: se falhar, o worker loga e
 segue; o fluxo funciona sem ele, porque `CONCLUIDO` e `ERRO` são aceitos a
 partir de `NA_FILA`.
 
+² **Consumidor da DLQ pendente de validação do grupo** (épico #20). O worker já
+nasce com ele ligado (`CONSUMIR_DLQ=true`), porque sem ele um vídeo que esgota
+as tentativas fica preso em `NA_FILA` ou `PROCESSANDO`. Se o grupo recusar, a
+flag é desligada no ConfigMap do worker, e o tratamento passa a ser alarme e
+reprocessamento manual.
+
 **Regra para a `video-api` enquanto a pendência não é decidida:** aceitar
 `VideoProcessamentoIniciado` e apagar a mensagem (usando-o para `PROCESSANDO`,
 ou só descartando). Ele **não** cai na regra de `eventType` desconhecido abaixo.
-O worker o publica por padrão (`PUBLICAR_PROCESSAMENTO_INICIADO=true`); se o
-grupo recusar o evento, a flag é desligada no ConfigMap do worker.
+O worker **não** o publica por padrão (`PUBLICAR_PROCESSAMENTO_INICIADO=false`):
+a flag só é ligada no ConfigMap do worker se o grupo aceitar o evento e a
+`video-api` (#18) passar a tratá-lo.
 
 O consumidor **roteia pelo `eventType`**. `eventType` desconhecido ou
 `schemaVersion` não suportada: a mensagem não é apagada e acaba na DLQ da fila,
@@ -132,11 +139,11 @@ Schema: [`video-falhou.v1.schema.json`](../contracts/events/video-falhou.v1.sche
 
 | `codigo` | Origem | Exemplo de `motivo` |
 |---|---|---|
-| `VIDEO_INVALIDO` | ffprobe/ffmpeg não lê o arquivo, ou duração acima do máximo | "O arquivo enviado não é um vídeo válido." |
+| `VIDEO_INVALIDO` | ffprobe/ffmpeg não lê o arquivo, ou duração (15 min) ou resolução (1080p) acima do máximo | "O arquivo não é um vídeo válido ou passa da duração ou da resolução máxima." |
 | `SEM_FRAMES` | ffmpeg terminou sem gerar nenhuma imagem | "Não foi possível extrair imagens do vídeo." |
 | `TEMPO_ESGOTADO` | ffmpeg passou do timeout a partir da 2ª tentativa (`ApproximateReceiveCount` ≥ 2); na 1ª, o job é tentado de novo | "O processamento do vídeo excedeu o tempo limite." |
 | `ARQUIVO_AUSENTE` | `NoSuchKey` (404) no vídeo. `403` é tratado como passageiro (ADR-0003 §5) | "O arquivo do vídeo não foi encontrado." |
-| `TENTATIVAS_ESGOTADAS` | Consumidor da DLQ de jobs | "Não foi possível processar o vídeo após várias tentativas." |
+| `TENTATIVAS_ESGOTADAS` | Consumidor da DLQ de jobs ² | "Não foi possível processar o vídeo após várias tentativas." |
 
 ```json
 {
@@ -148,7 +155,7 @@ Schema: [`video-falhou.v1.schema.json`](../contracts/events/video-falhou.v1.sche
   "occurredAt": "2026-12-03T14:32:12.330Z",
   "payload": {
     "codigo": "VIDEO_INVALIDO",
-    "motivo": "O arquivo enviado não é um vídeo válido."
+    "motivo": "O arquivo não é um vídeo válido ou passa da duração ou da resolução máxima."
   }
 }
 ```
