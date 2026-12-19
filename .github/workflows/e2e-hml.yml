@@ -1,0 +1,70 @@
+name: E2E HML
+
+# Teste ponta a ponta contra o HML no ar (#34), só à mão. Cria usuários de teste no Cognito.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: video-api-e2e-hml
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    name: e2e
+    runs-on: ubuntu-latest
+    environment: hml
+    timeout-minutes: 40
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-2' }}
+      E2E_API_URL: ${{ vars.E2E_API_URL }}
+      COGNITO_USER_POOL_ID: ${{ vars.COGNITO_USER_POOL_ID }}
+      COGNITO_CLIENT_ID: ${{ vars.COGNITO_CLIENT_ID }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Instalar dependências (uv.lock congelado)
+        run: uv sync --frozen
+
+      - name: Credenciais AWS
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+
+      - name: Cenários
+        env:
+          E2E_EMAIL_ERRO: ${{ secrets.E2E_EMAIL_ERRO }}
+          E2E_SENHA: ${{ secrets.E2E_SENHA }}
+        # --tb=short: o traceback longo mostra argumentos (senha, token), e o GitHub não mascara artefatos.
+        run: uv run pytest tests/e2e -m e2e -v --tb=short --junitxml=e2e.xml
+
+      - name: Resumo
+        if: always()
+        env:
+          RESULTADO: ${{ job.status }}
+        run: |
+          {
+            echo "### E2E em HML: $RESULTADO"
+            echo "- Commit: \`$GITHUB_SHA\`"
+            echo "- [ ] Conferir à mão: o e-mail de erro chegou à caixa de \`E2E_EMAIL_ERRO\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publicar o resultado
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e
+          path: e2e.xml
+          if-no-files-found: ignore
+          retention-days: 90

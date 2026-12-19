@@ -18,9 +18,10 @@ dependencies = [
 [dependency-groups]
 dev = [
     "httpx2>=2.0",
-    "moto[secretsmanager]~=5.2.0",
+    "moto[cognitoidp,secretsmanager]~=5.2.0",
     "mypy~=2.4.0",
     "pytest~=9.2.0",
+    "pytest-bdd~=9.0.0",
     "pytest-cov~=7.1.0",
     "ruff~=0.17.0",
 ]
@@ -57,7 +58,13 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers"
+# O e2e precisa do HML no ar: só roda com `-m e2e` (workflow e2e-hml.yml).
+addopts = "-ra --strict-markers -m 'not e2e'"
+markers = [
+    "e2e: fluxo completo contra o HML",
+    "caminho-feliz: cenário de sucesso",
+    "caminho-de-erro: cenário de falha",
+]
 
 [tool.coverage.run]
 source = ["video_api"]
