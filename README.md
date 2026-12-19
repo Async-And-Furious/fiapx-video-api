@@ -66,6 +66,19 @@ As rotas de vídeo chegam nas #15 a #17. Elas usam a dependência `UsuarioAtual`
 que valida o access token do Cognito (assinatura, emissor, validade e client) e
 entrega o `sub`.
 
+## Logs
+
+JSON no stdout, uma linha por evento, no mesmo formato do `video-worker` (ADR-0007):
+`timestamp`, `level`, `logger`, `message`, `service` e, quando houver, `video_id`,
+`user_id` e `event_id`. O agente da New Relic envia os logs com o APM (logs in context),
+e esses três campos viram atributos pesquisáveis.
+
+- Em rota com `UsuarioAtual`, todo log da requisição já sai com o `user_id`, sem `extra=`.
+- Para o `video_id` (rota) e o `event_id` (consumidor de resultados), abra
+  `with correlacao(video_id=...):`, de `video_api.application.correlacao`.
+- Nunca logar token, URL pré-assinada nem e-mail. Um teste confere que o token não aparece
+  nem em `DEBUG`.
+
 ## Configuração
 
 | Variável | Padrão | Descrição |
